@@ -1,5 +1,7 @@
 // The read-only tools Claude can call on the connected channel.
 import { yt, ToolError } from "./_google.js";
+import { get, put } from "./_store.js";
+import { randomToken } from "./_oauth.js";
 
 const DAY = 86400000;
 
@@ -26,9 +28,22 @@ function clampInt(v, min, max, fallback) {
 
 export const TOOLS = [
   {
+    name: "list_channels",
+    description: "List the YouTube channels connected to this YTIQ connection.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  {
+    name: "add_channel",
+    description:
+      "Get a one-time link that connects another YouTube channel (the person opens it in a browser, picks the channel and allows access).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  {
     name: "channel_overview",
     description: "Get the connected YouTube channel's name, subscribers, total views and number of videos.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    inputSchema: { type: "object", properties: { channel: { type: "string", description: "Which connected channel (name or ID). Default: the first one." } }, additionalProperties: false },
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   {
@@ -37,7 +52,7 @@ export const TOOLS = [
       "List the channel's most recent videos with views, likes, comments, length, age and views per day (newest first).",
     inputSchema: {
       type: "object",
-      properties: { limit: { type: "integer", minimum: 1, maximum: 50, description: "How many videos (default 15)" } },
+      properties: { limit: { type: "integer", minimum: 1, maximum: 50, description: "How many videos (default 15)" }, channel: { type: "string", description: "Which connected channel (name or ID). Default: the first one." } },
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true, openWorldHint: false },
@@ -49,6 +64,7 @@ export const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
+        channel: { type: "string", description: "Which connected channel (name or ID). Default: the first one." },
         limit: { type: "integer", minimum: 5, maximum: 50, description: "How many recent videos to examine (default 30)" },
         min_age_days: { type: "integer", minimum: 0, maximum: 365, description: "Ignore videos newer than this (default 3)" },
         threshold: { type: "number", minimum: 0.05, maximum: 1, description: "Weak = below this fraction of the median views per day (default 0.5)" },
@@ -62,7 +78,7 @@ export const TOOLS = [
     description: "Get the title, description, tags and statistics of one video by its ID (useful for SEO review).",
     inputSchema: {
       type: "object",
-      properties: { video_id: { type: "string", description: "YouTube video ID" } },
+      properties: { video_id: { type: "string", description: "YouTube video ID" }, channel: { type: "string", description: "Which connected channel (name or ID). Default: the first one." } },
       required: ["video_id"],
       additionalProperties: false,
     },
@@ -118,8 +134,57 @@ async function loadRecent(env, grantId, grant, limit) {
   return { channel: ch, videos };
 }
 
-export async function callTool(env, grantId, grant, name, args) {
+async function channelsOf(env, auth) {
+  const owner = await get(env, "owner:" + auth.grantId);
+  const ids = [auth.grantId, ...(owner ? owner.channels : [])];
+  const out = [];
+  for (const id of ids) {
+    const grant = id === auth.grantId ? auth.grant : await get(env, "grant:" + id);
+    if (grant) out.push({ grantId: id, grant });
+  }
+  return out;
+}
+
+async function resolveChannel(env, auth, channel) {
+  const list = await channelsOf(env, auth);
+  if (!channel) return list[0];
+  const q = String(channel).trim().toLowerCase();
+  const hit =
+    list.find((c) => String(c.grant.channelId).toLowerCase() === q) ||
+    list.find((c) => String(c.grant.channelTitle).toLowerCase().includes(q));
+  if (!hit) {
+    throw new ToolError(
+      'No connected channel matches "' + channel + '". Connected: ' + list.map((c) => c.grant.channelTitle).join(", ")
+    );
+  }
+  return hit;
+}
+
+export async function callTool(env, auth, name, args) {
   args = args || {};
+
+  if (name === "list_channels") {
+    const list = await channelsOf(env, auth);
+    return {
+      count: list.length,
+      channels: list.map((c, i) => ({ name: c.grant.channelTitle, channel_id: c.grant.channelId, default: i === 0 })),
+    };
+  }
+
+  if (name === "add_channel") {
+    const token = randomToken(24);
+    await put(env, "addreq:" + token, { ownerId: auth.grantId }, 900);
+    return {
+      open_this_link: auth.origin + "/add?token=" + token,
+      note: "Open this link in a browser within 15 minutes, choose the channel and allow access. Then ask me to list your channels.",
+    };
+  }
+
+  const { grantId, grant } = await resolveChannel(env, auth, args.channel);
+  return runChannelTool(env, grantId, grant, name, args);
+}
+
+async function runChannelTool(env, grantId, grant, name, args) {
 
   if (name === "channel_overview") {
     const ch = await channelInfo(env, grantId, grant);

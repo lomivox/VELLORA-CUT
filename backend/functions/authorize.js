@@ -1,6 +1,7 @@
 // GET /authorize — Claude sends the person here; we send them on to Google to sign in and pick the channel.
 import { originOf, randomToken, redirectAllowed } from "./_oauth.js";
 import { get, put } from "./_store.js";
+import { googleAuthUrl } from "./_google.js";
 
 function page(status, message) {
   return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>YTIQ</title><body style="font-family:sans-serif;padding:24px"><h3>YTIQ</h3><p>${message}</p>`, {
@@ -28,15 +29,7 @@ export async function onRequestGet({ request, env }) {
   }
 
   const reqId = randomToken(24);
-  await put(env, "authreq:" + reqId, { clientId, redirectUri, state, challenge }, 600);
+  await put(env, "authreq:" + reqId, { mode: "connect", clientId, redirectUri, state, challenge }, 600);
 
-  const google = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  google.searchParams.set("client_id", String(env.GOOGLE_WEB_CLIENT_ID).trim());
-  google.searchParams.set("redirect_uri", originOf(request) + "/oauth/google/callback");
-  google.searchParams.set("response_type", "code");
-  google.searchParams.set("scope", "openid email https://www.googleapis.com/auth/youtube.readonly");
-  google.searchParams.set("access_type", "offline");
-  google.searchParams.set("prompt", "consent select_account");
-  google.searchParams.set("state", reqId);
-  return Response.redirect(google.toString(), 302);
+  return Response.redirect(googleAuthUrl(env, originOf(request), reqId), 302);
 }

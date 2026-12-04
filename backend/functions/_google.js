@@ -7,6 +7,19 @@ export const QUOTA_MESSAGE = "YouTube daily quota used up — resets about 12–
 
 export class ToolError extends Error {}
 
+/** The Google sign-in page (account + channel chooser) that both /authorize and /add send people to. */
+export function googleAuthUrl(env, origin, state) {
+  const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  u.searchParams.set("client_id", String(env.GOOGLE_WEB_CLIENT_ID).trim());
+  u.searchParams.set("redirect_uri", origin + "/oauth/google/callback");
+  u.searchParams.set("response_type", "code");
+  u.searchParams.set("scope", "openid email https://www.googleapis.com/auth/youtube.readonly");
+  u.searchParams.set("access_type", "offline");
+  u.searchParams.set("prompt", "consent select_account");
+  u.searchParams.set("state", state);
+  return u.toString();
+}
+
 export function describeYouTubeError(code, bodyText) {
   let reason = "";
   let message = "";

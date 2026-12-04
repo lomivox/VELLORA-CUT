@@ -25,7 +25,7 @@ async function authenticate(request, env) {
   const at = await get(env, "at:" + m[1].trim());
   if (!at) return null;
   const grant = await get(env, "grant:" + at.grantId);
-  return grant ? { grantId: at.grantId, grant } : null;
+  return grant ? { grantId: at.grantId, grant, origin: originOf(request) } : null;
 }
 
 async function handle(msg, env, auth) {
@@ -44,7 +44,7 @@ async function handle(msg, env, auth) {
       capabilities: { tools: {} },
       serverInfo: { name: "ytiq", version: "1.0.0" },
       instructions:
-        "Read-only analytics for one connected YouTube channel. Start with channel_overview, then recent_videos or weak_videos.",
+        "Read-only analytics for the connected YouTube channels. Use list_channels first, then channel_overview, recent_videos or weak_videos (pass `channel` to pick one). add_channel gives a link to connect another channel.",
     });
   }
   if (method === "ping") return ok({});
@@ -53,7 +53,7 @@ async function handle(msg, env, auth) {
   if (method === "tools/call") {
     const p = msg.params || {};
     try {
-      const out = await callTool(env, auth.grantId, auth.grant, p.name, p.arguments);
+      const out = await callTool(env, auth, p.name, p.arguments);
       return ok({ content: [{ type: "text", text: JSON.stringify(out) }] });
     } catch (e) {
       const text = e instanceof ToolError ? e.message : "Tool failed: " + String(e && e.message ? e.message : e).slice(0, 120);

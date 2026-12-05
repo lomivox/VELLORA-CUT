@@ -97,6 +97,7 @@ private fun fmtDuration(sec: Double): String {
 private fun trafficName(code: String): String = when (code) {
     "YT_SEARCH" -> "YouTube search"
     "SUGGESTED_VIDEO" -> "Suggested videos"
+    "RELATED_VIDEO" -> "Suggested videos"
     "BROWSE" -> "Browse features (Home)"
     "EXT_URL" -> "External websites"
     "NO_LINK_OTHER" -> "Direct or unknown"
@@ -295,7 +296,7 @@ fun YtiqStudioScreen() {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         StChip("Views", graphMetric == "views", Modifier.weight(1f)) { graphMetric = "views" }
-                        StChip("Watch time", graphMetric == "hours", Modifier.weight(1f)) { graphMetric = "hours" }
+                        StChip("Hours", graphMetric == "hours", Modifier.weight(1f)) { graphMetric = "hours" }
                         StChip("New subs", graphMetric == "subs", Modifier.weight(1f)) { graphMetric = "subs" }
                     }
                     val values = d.days.map {
@@ -351,7 +352,7 @@ fun YtiqStudioScreen() {
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${fmt(v.views)} views • ${fmtHours(v.hours * 60.0)} h watched • +${v.subs.toLong()} subs",
+                                text = "${fmt(v.views)} ${if (v.views == 1.0) "view" else "views"} • ${fmtHours(v.hours * 60.0)} h watched • +${v.subs.toLong()} subs",
                                 color = YtMuted,
                                 fontSize = 13.sp
                             )
@@ -443,6 +444,6 @@ private fun StChip(label: String, selected: Boolean, modifier: Modifier = Modifi
             .padding(horizontal = 10.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text = label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(text = label, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }

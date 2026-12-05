@@ -41,6 +41,7 @@
 
 ## آخری بڑی تبدیلیاں (تاریخ کے لحاظ سے، نیچے سے اوپر پڑھیں)
 
+- نئی اسکرین **Studio numbers** (More tools): YouTube Studio کے اصل اعداد — views/watch time/نئے subscribers کا روزانہ graph، پچھلے دورے سے فرق (▲▼)، بہترین ویڈیوز (average view duration/%)، impressions اور CTR، traffic sources۔ `network/YouTubeAnalytics.kt` + `ui/YtiqStudioScreen.kt`؛ `ChannelAuth` میں نیا scope `yt-analytics.readonly` — **پہلے سے جڑے چینلز کو ایک بار ہٹا کر دوبارہ جوڑنا ہوگا**، اور Google Cloud میں "YouTube Analytics API" enable ہونی چاہیے۔ ڈیوائس پر ٹیسٹ باقی ہے
 - Captions اسکرین میں **Translator**: captions کو Urdu / Roman Urdu / English / Hindi میں ترجمہ (AI سے، 40 لائنوں کے حصوں میں، زیادہ سے زیادہ 400 لائنیں، Stop بٹن، Copy translation، وقت کے ساتھ یا بغیر)۔ ڈیوائس پر ٹیسٹ باقی ہے
 - نئی اسکرین **Captions** (More tools مینو): کسی بھی عوامی YouTube لنک (اپنی یا competitor کی ویڈیو) سے وقت کے ساتھ captions، پہلے 15 سیکنڈ کا "hook"، Copy، اور AI سے "کیوں کامیاب ہے + میرے لیے آئیڈیاز" (`ui/YtiqCaptionsScreen.kt`؛ `YouTubeTranscript` اب `load()` / `videoIdFrom()` بھی دیتا ہے؛ 4 client profiles (ANDROID, ANDROID_VR, IOS, پرانا ANDROID) اور JSON کے بعد XML fallback — Udaanbeyond کے `_worker.js` کے ٹیسٹ شدہ طریقے سے لیا گیا)۔ ڈیوائس پر ٹیسٹ باقی ہے
 - My Videos AI اب ویڈیو کا transcript (جو اصل میں بولا گیا) بھی پڑھتا ہے: نیا `network/YouTubeTranscript.kt` (فون کی اپنی IP سے، غیر سرکاری راستہ؛ ناکام ہو تو خاموشی سے پرانا طریقہ، 3 ناکامیوں پر 5 منٹ کا وقفہ)۔ "Improve with AI" اور bulk titles دونوں میں جڑا۔ **ڈیوائس پر ٹیسٹ باقی ہے**

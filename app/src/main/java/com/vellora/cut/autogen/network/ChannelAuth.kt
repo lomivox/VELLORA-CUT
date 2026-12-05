@@ -44,7 +44,9 @@ object ChannelAuth {
     private const val SCOPES = "openid email profile " +
         "https://www.googleapis.com/auth/youtube " +
         "https://www.googleapis.com/auth/youtube.upload " +
-        "https://www.googleapis.com/auth/youtube.readonly"
+        "https://www.googleapis.com/auth/youtube.readonly " +
+        // read-only YouTube Studio numbers (views over time, watch time, traffic sources ...)
+        "https://www.googleapis.com/auth/yt-analytics.readonly"
 
     sealed class ConnectResult {
         data class Ok(val label: String) : ConnectResult()

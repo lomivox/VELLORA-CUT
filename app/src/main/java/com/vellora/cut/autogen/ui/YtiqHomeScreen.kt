@@ -75,6 +75,7 @@ enum class YtiqScreen(val label: String, val icon: String) {
     Research("Research", "🔍"),
     Videos("My Videos", "🎬"),
     Captions("Captions", "📝"),
+    Studio("Studio numbers", "📊"),
     Thumbnails("Thumbnails", "🖼️"),
     Coach("AI Coach", "💬"),
     Daily("Daily Ideas", "💡"),
@@ -229,7 +230,7 @@ fun YtiqHomeScreen() {
                         }
                         if (toolsOpen) {
                             listOf(
-                                YtiqScreen.Captions, YtiqScreen.Daily, YtiqScreen.Competitors, YtiqScreen.Subscribers, YtiqScreen.Learn,
+                                YtiqScreen.Studio, YtiqScreen.Captions, YtiqScreen.Daily, YtiqScreen.Competitors, YtiqScreen.Subscribers, YtiqScreen.Learn,
                                 YtiqScreen.Create, YtiqScreen.Thumbnails, YtiqScreen.Generate
                             ).forEach { s ->
                                 YtiqDrawerItem(s.icon, s.label, screen == s) { go(s) }
@@ -387,6 +388,7 @@ fun YtiqHomeScreen() {
                         onPlay = { id, title -> playingVideo = YtVideo(id, title, null, "", 0L, 0L, 0L) }
                     )
                     YtiqScreen.Captions -> YtiqCaptionsScreen()
+                    YtiqScreen.Studio -> YtiqStudioScreen()
                     YtiqScreen.Research -> YtiqResearchScreen(
                         competitorsMode = true,
                         onAsk = { ask(it) },

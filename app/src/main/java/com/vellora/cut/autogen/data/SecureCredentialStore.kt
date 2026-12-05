@@ -101,6 +101,8 @@ class SecureCredentialStore(context: Context) {
      * pooled so one key's quota/error never stops the work. Stored encrypted like everything else here. */
     var geminiKeys: List<String>
         get() {
+            // Server mode: the Pages backend holds the real Gemini keys and rotates them itself.
+            if (usesWorker) return listOf(WORKER_GEMINI_KEY)
             val raw = prefs.getString(KEY_GEMINI_KEYS_JSON, null) ?: return emptyList()
             return try {
                 val array = JSONArray(raw)
@@ -153,6 +155,7 @@ class SecureCredentialStore(context: Context) {
         /** Stand-ins used in server mode (see [usesWorker]); the real keys never reach the phone. */
         const val WORKER_ACCOUNT_ID = "__server__"
         const val WORKER_YT_KEY = "__server__"
+        const val WORKER_GEMINI_KEY = "__server__"
         const val DEFAULT_MODEL = "@cf/black-forest-labs/flux-1-schnell"
     }
 }

@@ -58,6 +58,16 @@ export function countIncomplete(env) {
   return n;
 }
 
+/** Gemini API keys from simple variables GEMINI_KEY_1 .. GEMINI_KEY_10 (paste each key as it is). */
+export function readGeminiKeys(env) {
+  const out = [];
+  for (let i = 1; i <= 10; i++) {
+    const k = String(env["GEMINI_KEY_" + i] || "").trim();
+    if (k && !out.includes(k)) out.push(k);
+  }
+  return out;
+}
+
 export function shuffle(list) {
   const a = list.slice();
   for (let i = a.length - 1; i > 0; i--) {

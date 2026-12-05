@@ -1,6 +1,8 @@
 package com.vellora.cut.autogen.network
 
 import android.util.Base64
+import com.vellora.cut.BuildConfig
+import com.vellora.cut.autogen.data.SecureCredentialStore
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -90,11 +92,16 @@ class GeminiClient {
             .toString()
             .toRequestBody("application/json".toMediaType())
 
-        val request = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent")
-            .addHeader("x-goog-api-key", apiKey)
-            .post(body)
-            .build()
+        // Server mode: the request goes to our Pages backend, which adds a real key (and rotates them).
+        val serverMode = apiKey == SecureCredentialStore.WORKER_GEMINI_KEY
+        val url = if (serverMode) {
+            "${BuildConfig.WORKER_URL.trimEnd('/')}/gemini/models/$model:generateContent"
+        } else {
+            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
+        }
+        val builder = Request.Builder().url(url).post(body)
+        if (serverMode) builder.addHeader("X-App-Key", BuildConfig.WORKER_APP_KEY) else builder.addHeader("x-goog-api-key", apiKey)
+        val request = builder.build()
 
         try {
             client.newCall(request).execute().use { response ->
@@ -126,6 +133,7 @@ class GeminiClient {
     private fun describe(code: Int, raw: String?): String {
         val m = raw.orEmpty()
         return when {
+            m.contains("configured on the server", ignoreCase = true) -> m.take(120)
             code == 400 && m.contains("API key", ignoreCase = true) -> "Gemini key is invalid"
             code == 403 && m.contains("has not been used", ignoreCase = true) -> "Generative Language API is not enabled for this key's project"
             code == 403 -> "Gemini key has no access (HTTP 403)"

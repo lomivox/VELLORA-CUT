@@ -154,6 +154,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                 }
 
                 }
+                if (!workerMode) {
                 Spacer(modifier = Modifier.height(28.dp))
                 Text(text = "Gemini API Keys (used first)", color = CyanPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -210,6 +211,7 @@ fun SettingsScreen(onBack: () -> Unit) {
                     }
                 }
 
+                }
                 if (!workerMode) {
                 Spacer(modifier = Modifier.height(28.dp))
                 Text(text = "YouTube Data API Key (optional)", color = CyanPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)

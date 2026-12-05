@@ -39,9 +39,36 @@ sealed class CaptionResult {
  */
 object YouTubeTranscript {
     private const val PLAYER_URL =
-        "https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w"
-    private const val CLIENT_VERSION = "20.10.38"
-    private const val USER_AGENT = "com.google.android.youtube/$CLIENT_VERSION (Linux; U; Android 14) gzip"
+        "https://www.youtube.com/youtubei/v1/player?key=AIzaSyA8eiZmM1FaDVjRy-df2KTyQ_vz_yYM39w&prettyPrint=false"
+    /** Give up on more client profiles after this long, so one video never keeps the app waiting. */
+    private const val MAX_TOTAL_MS = 15_000L
+
+    /** The app profiles YouTube answers for (tried in order); several because YouTube retires old versions without notice. */
+    private class Client(val name: String, val num: String, val ua: String, val ctx: () -> JSONObject)
+
+    private val CLIENTS = listOf(
+        Client("ANDROID", "3", "com.google.android.youtube/21.26.364 (Linux; U; Android 11) gzip") {
+            JSONObject().put("clientName", "ANDROID").put("clientVersion", "21.26.364")
+                .put("androidSdkVersion", 30).put("osName", "Android").put("osVersion", "11")
+        },
+        Client(
+            "ANDROID_VR", "28",
+            "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+        ) {
+            JSONObject().put("clientName", "ANDROID_VR").put("clientVersion", "1.65.10")
+                .put("deviceMake", "Oculus").put("deviceModel", "Quest 3")
+                .put("androidSdkVersion", 32).put("osName", "Android").put("osVersion", "12L")
+        },
+        Client("IOS", "5", "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)") {
+            JSONObject().put("clientName", "IOS").put("clientVersion", "21.26.4")
+                .put("deviceMake", "Apple").put("deviceModel", "iPhone16,2")
+                .put("osName", "iPhone").put("osVersion", "18.3.2.22D82")
+        },
+        Client("ANDROID_21.02", "3", "com.google.android.youtube/21.02.35 (Linux; U; Android 11) gzip") {
+            JSONObject().put("clientName", "ANDROID").put("clientVersion", "21.02.35")
+                .put("androidSdkVersion", 30).put("osName", "Android").put("osVersion", "11")
+        }
+    )
     private val PREFERRED_LANGS = listOf("ur", "hi", "en")
     private val ID_REGEX = Regex("(?:v=|youtu\\.be/|shorts/|embed/|live/)([A-Za-z0-9_-]{11})")
 
@@ -83,9 +110,12 @@ object YouTubeTranscript {
                 pausedUntil = System.currentTimeMillis() + 5 * 60_000L
                 failures = 0
             }
-            val msg = if (e is IOException && e.message?.startsWith("playability") == true) {
+            val msg = if (e is IOException && e.message?.contains("playability") == true) {
                 "YouTube would not show this video's captions (private, age-restricted or blocked)"
-            } else if (e is java.net.UnknownHostException || e is java.net.SocketTimeoutException) {
+            } else if (e is java.net.UnknownHostException || e is java.net.SocketTimeoutException ||
+                e.message?.contains("Unable to resolve host", ignoreCase = true) == true ||
+                e.message?.contains("timeout", ignoreCase = true) == true
+            ) {
                 "No internet connection"
             } else {
                 "Could not read the captions (${e.message ?: e.javaClass.simpleName})"
@@ -103,72 +133,125 @@ object YouTubeTranscript {
 
     /** Returns null when the video has no captions; throws on network / blocking problems. */
     private fun download(videoId: String): CaptionTrack? {
-        val body = JSONObject()
-            .put(
-                "context",
-                JSONObject().put(
-                    "client",
-                    JSONObject().put("clientName", "ANDROID").put("clientVersion", CLIENT_VERSION).put("hl", "en")
-                )
-            )
-            .put("videoId", videoId)
-            .toString().toRequestBody("application/json".toMediaType())
-        val playerReq = Request.Builder().url(PLAYER_URL).header("User-Agent", USER_AGENT).post(body).build()
-        val player = http.newCall(playerReq).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("player ${r.code}")
-            JSONObject(r.body?.string().orEmpty())
-        }
-        val status = player.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
-        if (status.isNotEmpty() && status != "OK") throw IOException("playability $status")
+        val errors = ArrayList<String>()
+        var noCaptionsSeen = 0
+        val started = System.currentTimeMillis()
+        for (c in CLIENTS) {
+            if (System.currentTimeMillis() - started > MAX_TOTAL_MS) break
+            try {
+                val client = c.ctx().put("hl", "en").put("gl", "US")
+                val body = JSONObject()
+                    .put("videoId", videoId)
+                    .put("contentCheckOk", true)
+                    .put("racyCheckOk", true)
+                    .put("context", JSONObject().put("client", client))
+                    .toString().toRequestBody("application/json".toMediaType())
+                val req = Request.Builder().url(PLAYER_URL)
+                    .header("User-Agent", c.ua)
+                    .header("X-YouTube-Client-Name", c.num)
+                    .header("X-YouTube-Client-Version", client.optString("clientVersion"))
+                    .post(body).build()
+                val player = http.newCall(req).execute().use { r ->
+                    if (!r.isSuccessful) {
+                        errors.add("${c.name} HTTP ${r.code}")
+                        return@use null
+                    }
+                    JSONObject(r.body?.string().orEmpty())
+                } ?: continue
 
-        val tracks = player.optJSONObject("captions")
-            ?.optJSONObject("playerCaptionsTracklistRenderer")
-            ?.optJSONArray("captionTracks")
-            ?: return null
-        val list = (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it) }
-        var picked: JSONObject? = null
-        search@ for (manual in listOf(true, false)) {
-            for (lang in PREFERRED_LANGS) {
-                val hit = list.firstOrNull {
-                    (it.optString("kind") != "asr") == manual && it.optString("languageCode").startsWith(lang)
+                val status = player.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
+                if (status.isNotEmpty() && status != "OK") {
+                    errors.add("${c.name} playability $status")
+                    continue
                 }
-                if (hit != null) {
-                    picked = hit
-                    break@search
+                val tracks = player.optJSONObject("captions")
+                    ?.optJSONObject("playerCaptionsTracklistRenderer")
+                    ?.optJSONArray("captionTracks")
+                val list = if (tracks == null) emptyList() else (0 until tracks.length()).mapNotNull { tracks.optJSONObject(it) }
+                if (list.isEmpty()) {
+                    noCaptionsSeen++
+                    if (noCaptionsSeen >= 2) return null // two profiles agree: this video has no captions
+                    continue
                 }
+                var picked: JSONObject? = null
+                search@ for (manual in listOf(true, false)) {
+                    for (lang in PREFERRED_LANGS) {
+                        val hit = list.firstOrNull {
+                            (it.optString("kind") != "asr") == manual && it.optString("languageCode").startsWith(lang)
+                        }
+                        if (hit != null) {
+                            picked = hit
+                            break@search
+                        }
+                    }
+                }
+                val chosen = picked ?: list.first()
+                val lines = readCaptionLines(chosen.optString("baseUrl"), c.ua)
+                if (lines.isEmpty()) {
+                    errors.add("${c.name} empty captions")
+                    continue
+                }
+                return CaptionTrack(
+                    language = chosen.optString("languageCode"),
+                    auto = chosen.optString("kind") == "asr",
+                    lines = lines
+                )
+            } catch (e: Exception) {
+                errors.add("${c.name}: ${e.message ?: e.javaClass.simpleName}")
             }
         }
-        val chosen = picked ?: list.firstOrNull() ?: return null
-        val baseUrl = chosen.optString("baseUrl")
-        if (baseUrl.isBlank()) return null
-
-        val captionReq = Request.Builder()
-            .url(baseUrl.replace("&fmt=srv3", "") + "&fmt=json3")
-            .header("User-Agent", USER_AGENT)
-            .build()
-        val raw = http.newCall(captionReq).execute().use { r ->
-            if (!r.isSuccessful) throw IOException("captions ${r.code}")
-            r.body?.string().orEmpty()
-        }
-        if (raw.isBlank()) throw IOException("empty captions")
-        val events = JSONObject(raw).optJSONArray("events") ?: return null
-        val out = ArrayList<CaptionLine>()
-        for (i in 0 until events.length()) {
-            val ev = events.optJSONObject(i) ?: continue
-            val segs = ev.optJSONArray("segs") ?: continue
-            val sb = StringBuilder()
-            for (j in 0 until segs.length()) sb.append(segs.optJSONObject(j)?.optString("utf8").orEmpty())
-            val text = sb.toString()
-                .replace(Regex("\\[[^\\]]*\\]"), " ") // [applause], [laughter] ...
-                .replace(Regex("\\s+"), " ")
-                .trim()
-            if (text.isNotEmpty()) out.add(CaptionLine((ev.optLong("tStartMs") / 1000L).toInt(), text))
-        }
-        if (out.isEmpty()) return null
-        return CaptionTrack(
-            language = chosen.optString("languageCode"),
-            auto = chosen.optString("kind") == "asr",
-            lines = out
-        )
+        if (noCaptionsSeen > 0 && errors.isEmpty()) return null
+        throw IOException(errors.joinToString(" | ").ifBlank { "no answer from YouTube" })
     }
+
+    /** Downloads one caption track: JSON first, and the older XML formats if the JSON comes back empty. */
+    private fun readCaptionLines(baseUrl: String, ua: String): List<CaptionLine> {
+        if (baseUrl.isBlank()) return emptyList()
+        fun get(url: String): String =
+            http.newCall(Request.Builder().url(url).header("User-Agent", ua).header("Accept-Language", "en-US,en;q=0.9").build())
+                .execute().use { r -> if (r.isSuccessful) r.body?.string().orEmpty() else "" }
+
+        val out = ArrayList<CaptionLine>()
+        val noFmt = baseUrl.replace(Regex("&fmt=[^&]*"), "")
+        val json = get("$noFmt&fmt=json3")
+        if (json.trim().startsWith("{")) {
+            try {
+                val events = JSONObject(json).optJSONArray("events")
+                if (events != null) {
+                    for (i in 0 until events.length()) {
+                        val ev = events.optJSONObject(i) ?: continue
+                        val segs = ev.optJSONArray("segs") ?: continue
+                        val sb = StringBuilder()
+                        for (j in 0 until segs.length()) sb.append(segs.optJSONObject(j)?.optString("utf8").orEmpty())
+                        val text = clean(sb.toString())
+                        if (text.isNotEmpty()) out.add(CaptionLine((ev.optLong("tStartMs") / 1000L).toInt(), text))
+                    }
+                }
+            } catch (e: Exception) {
+                out.clear()
+            }
+        }
+        if (out.isNotEmpty()) return out
+
+        val xml = get(noFmt)
+        val re = Regex("<text[^>]*?start=\"([\\d.]+)\"[^>]*>([\\s\\S]*?)</text>|<p[^>]*?\\bt=\"(\\d+)\"[^>]*>([\\s\\S]*?)</p>")
+        for (m in re.findAll(xml)) {
+            val sec = m.groups[1]?.value?.toDoubleOrNull() ?: ((m.groups[3]?.value?.toLongOrNull() ?: 0L) / 1000.0)
+            val raw = m.groups[2]?.value ?: m.groups[4]?.value.orEmpty()
+            val text = clean(decodeEntities(raw))
+            if (text.isNotEmpty()) out.add(CaptionLine(sec.toInt(), text))
+        }
+        return out
+    }
+
+    private fun decodeEntities(s: String): String =
+        s.replace(Regex("<[^>]+>"), "")
+            .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", "\"").replace("&#39;", "'")
+            .replace(Regex("&#x([0-9a-fA-F]+);")) { String(Character.toChars(it.groupValues[1].toInt(16))) }
+            .replace(Regex("&#(\\d+);")) { String(Character.toChars(it.groupValues[1].toInt())) }
+
+    /** Removes sound tags such as [applause] and extra spaces. */
+    private fun clean(s: String): String =
+        s.replace(Regex("\\[[^\\]]*\\]"), " ").replace(Regex("\\s+"), " ").trim()
 }

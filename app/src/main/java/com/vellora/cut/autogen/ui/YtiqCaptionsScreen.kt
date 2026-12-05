@@ -49,6 +49,9 @@ import com.vellora.cut.autogen.network.CaptionTrack
 import com.vellora.cut.autogen.network.YouTubeTranscript
 import kotlinx.coroutines.launch
 
+/** Longest caption list the translator will work through in one go (40 lines per AI request). */
+private const val MAX_TRANSLATE_LINES = 400
+
 /**
  * Paste any public YouTube link (your own video or a competitor's) and read what is said in it, with timestamps.
  * The first seconds are shown separately as the "hook", and the AI can explain why it works and what to learn from it.
@@ -64,6 +67,11 @@ fun YtiqCaptionsScreen() {
     var showTimes by remember { mutableStateOf(true) }
     var aiBusy by remember { mutableStateOf(false) }
     var aiText by remember { mutableStateOf<String?>(null) }
+    var transLang by remember { mutableStateOf<String?>(null) }
+    var transBusy by remember { mutableStateOf(false) }
+    var transCancel by remember { mutableStateOf(false) }
+    var transNote by remember { mutableStateOf<String?>(null) }
+    var transLines by remember { mutableStateOf<List<String>?>(null) }
 
     fun pasteFromClipboard() {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -89,12 +97,68 @@ fun YtiqCaptionsScreen() {
             error = null
             track = null
             aiText = null
+            transLines = null
+            transNote = null
             when (val r = YouTubeTranscript.load(id)) {
                 is CaptionResult.Ok -> track = r.track
                 is CaptionResult.NoCaptions -> error = "This video has no captions, so there is nothing to read"
                 is CaptionResult.Failed -> error = r.message
             }
             busy = false
+        }
+    }
+
+    fun translate(t: CaptionTrack, lang: String) {
+        if (transBusy) return
+        scope.launch {
+            transBusy = true
+            transCancel = false
+            transLang = lang
+            transLines = null
+            transNote = null
+            val langDesc = when (lang) {
+                "Urdu" -> "natural Urdu written in Urdu script"
+                "Roman Urdu" -> "Roman Urdu (Urdu written with English letters)"
+                "Hindi" -> "natural Hindi written in Devanagari script"
+                else -> "natural English"
+            }
+            val chunks = t.lines.take(MAX_TRANSLATE_LINES).chunked(40)
+            val out = ArrayList<String>()
+            var failedMsg: String? = null
+            for ((ci, chunk) in chunks.withIndex()) {
+                if (transCancel) break
+                transNote = "Translating to $lang… part ${ci + 1}/${chunks.size}"
+                val numbered = chunk.mapIndexed { i, l -> "${i + 1}|${l.text}" }.joinToString("\n")
+                val prompt = "You are a careful translator. Translate each numbered line below into $langDesc.\n" +
+                    "Rules:\n" +
+                    "- Keep the numbering exactly: answer with one line per input line, written as N|translation, and nothing else.\n" +
+                    "- Translate the meaning faithfully. Do not add, remove or explain anything.\n" +
+                    "- The lines are captions of speech and may contain speech-recognition mistakes: fix an obvious mistake only when the meaning is clear.\n" +
+                    "- Names stay recognisable, written naturally in the target language. This is a pure translation task.\n\n" +
+                    "LINES:\n" + numbered
+                when (val ai = YtiqAi.text(context, prompt)) {
+                    is YtiqAiResult.Ok -> {
+                        val map = HashMap<Int, String>()
+                        for (line in ai.text.lines()) {
+                            val m = Regex("^\\s*(\\d+)\\s*[|:]\\s*(.*)$").find(line) ?: continue
+                            map[m.groupValues[1].toInt()] = m.groupValues[2].trim()
+                        }
+                        chunk.forEachIndexed { i, l -> out.add(map[i + 1]?.takeIf { it.isNotBlank() } ?: l.text) }
+                    }
+                    is YtiqAiResult.Fail -> {
+                        failedMsg = ai.message
+                    }
+                }
+                if (failedMsg != null) break
+            }
+            transLines = if (out.isEmpty()) null else out.toList()
+            transNote = when {
+                failedMsg != null -> "⚠ $failedMsg" + (if (out.isNotEmpty()) " — the rest was not translated" else "")
+                transCancel -> "Stopped — only the first ${out.size} lines are translated"
+                t.lines.size > MAX_TRANSLATE_LINES -> "Only the first $MAX_TRANSLATE_LINES lines were translated"
+                else -> null
+            }
+            transBusy = false
         }
     }
 
@@ -227,6 +291,50 @@ fun YtiqCaptionsScreen() {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         SelectionContainer { Text(text = a, color = YtText, fontSize = 15.sp) }
                         CpButton("Copy", primary = false, modifier = Modifier.fillMaxWidth()) { copy("ai", a) }
+                    }
+                }
+            }
+
+            Surface(shape = RoundedCornerShape(16.dp), color = YtCard, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(text = "🌐 Translate captions", color = YtText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        CpButton("Urdu", primary = transLang == "Urdu" && transLines != null, enabled = !transBusy, modifier = Modifier.weight(1f)) { translate(t, "Urdu") }
+                        CpButton("English", primary = transLang == "English" && transLines != null, enabled = !transBusy, modifier = Modifier.weight(1f)) { translate(t, "English") }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        CpButton("Roman Urdu", primary = transLang == "Roman Urdu" && transLines != null, enabled = !transBusy, modifier = Modifier.weight(1f)) { translate(t, "Roman Urdu") }
+                        CpButton("Hindi", primary = transLang == "Hindi" && transLines != null, enabled = !transBusy, modifier = Modifier.weight(1f)) { translate(t, "Hindi") }
+                    }
+                    if (transBusy) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            CircularProgressIndicator(color = YtAccent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                            Text(text = transNote ?: "Translating…", color = YtMuted, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                text = "Stop",
+                                color = YtText,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clickable { transCancel = true }.padding(8.dp)
+                            )
+                        }
+                    } else {
+                        transNote?.let { Text(text = it, color = YtMuted, fontSize = 13.sp) }
+                    }
+                    transLines?.let { tl ->
+                        val shown = if (showTimes) {
+                            tl.mapIndexed { i, x ->
+                                val sec = t.lines[i].startSec
+                                "[${sec / 60}:${"%02d".format(sec % 60)}] $x"
+                            }.joinToString("\n")
+                        } else {
+                            tl.joinToString(" ")
+                        }
+                        Text(text = "Translated to ${transLang ?: ""}:", color = YtMuted, fontSize = 13.sp)
+                        SelectionContainer {
+                            Text(text = shown, color = YtText, fontSize = 15.sp, lineHeight = 23.sp)
+                        }
+                        CpButton("Copy translation", primary = false, modifier = Modifier.fillMaxWidth()) { copy("translation", shown) }
                     }
                 }
             }

@@ -27,6 +27,16 @@ data class ManagedVideo(
     val durationSec: Long = 0L
 )
 
+data class PlaylistInfo(val id: String, val title: String, val itemCount: Int, val privacy: String)
+
+data class ChannelInfo(
+    val title: String,
+    val description: String,
+    val country: String?,
+    val language: String?,
+    val keywords: String
+)
+
 /**
  * Lists, edits and deletes the signed-in channel's OWN videos through the YouTube Data API (OAuth, not the API key).
  * Editing and deleting need the full "youtube" permission — channels connected before it was added must be removed
@@ -167,6 +177,144 @@ object YouTubeVideoManager {
             YtResult.Fail("No internet connection")
         } catch (e: Exception) {
             YtResult.Fail(e.message ?: "Could not save the video")
+        }
+    }
+
+    /** The channel's own playlists (up to 200). */
+    suspend fun listPlaylists(token: String): YtResult<List<PlaylistInfo>> = withContext(Dispatchers.IO) {
+        try {
+            val out = ArrayList<PlaylistInfo>()
+            var pageToken: String? = null
+            var pages = 0
+            do {
+                val url = "$BASE/playlists?part=snippet,contentDetails,status&mine=true&maxResults=50" +
+                    (if (pageToken != null) "&pageToken=$pageToken" else "")
+                val r = call(Request.Builder().url(url).addHeader("Authorization", "Bearer $token").build())
+                if (r.code !in 200..299) return@withContext YtResult.Fail(errorMessage(r))
+                val json = JSONObject(r.body)
+                val items = json.optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        val item = items.optJSONObject(i) ?: continue
+                        out.add(
+                            PlaylistInfo(
+                                id = item.optString("id"),
+                                title = item.optJSONObject("snippet")?.optString("title").orEmpty(),
+                                itemCount = item.optJSONObject("contentDetails")?.optInt("itemCount") ?: 0,
+                                privacy = item.optJSONObject("status")?.optString("privacyStatus").orEmpty()
+                            )
+                        )
+                    }
+                }
+                pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() }
+                pages++
+            } while (pageToken != null && pages < 4)
+            YtResult.Ok(out)
+        } catch (e: java.io.IOException) {
+            YtResult.Fail("No internet connection")
+        } catch (e: Exception) {
+            YtResult.Fail(e.message ?: "Could not load the playlists")
+        }
+    }
+
+    /** Creates a new playlist. [privacy] is public, unlisted or private. */
+    suspend fun createPlaylist(token: String, title: String, description: String, privacy: String): YtResult<PlaylistInfo> =
+        withContext(Dispatchers.IO) {
+            try {
+                val body = JSONObject()
+                    .put("snippet", JSONObject().put("title", title).put("description", description))
+                    .put("status", JSONObject().put("privacyStatus", privacy))
+                    .toString().toRequestBody("application/json".toMediaType())
+                val r = call(
+                    Request.Builder().url("$BASE/playlists?part=snippet,status")
+                        .addHeader("Authorization", "Bearer $token").post(body).build()
+                )
+                if (r.code !in 200..299) YtResult.Fail(errorMessage(r))
+                else YtResult.Ok(PlaylistInfo(JSONObject(r.body).optString("id"), title, 0, privacy))
+            } catch (e: java.io.IOException) {
+                YtResult.Fail("No internet connection")
+            } catch (e: Exception) {
+                YtResult.Fail(e.message ?: "Could not create the playlist")
+            }
+        }
+
+    /** The ids of the videos already in a playlist (so none is added twice). */
+    suspend fun playlistVideoIds(token: String, playlistId: String): YtResult<Set<String>> = withContext(Dispatchers.IO) {
+        try {
+            val ids = HashSet<String>()
+            var pageToken: String? = null
+            var pages = 0
+            do {
+                val url = "$BASE/playlistItems?part=contentDetails&maxResults=50&playlistId=$playlistId" +
+                    (if (pageToken != null) "&pageToken=$pageToken" else "")
+                val r = call(Request.Builder().url(url).addHeader("Authorization", "Bearer $token").build())
+                if (r.code !in 200..299) return@withContext YtResult.Fail(errorMessage(r))
+                val json = JSONObject(r.body)
+                val items = json.optJSONArray("items")
+                if (items != null) {
+                    for (i in 0 until items.length()) {
+                        items.optJSONObject(i)?.optJSONObject("contentDetails")?.optString("videoId")
+                            ?.takeIf { it.isNotBlank() }?.let { ids.add(it) }
+                    }
+                }
+                pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() }
+                pages++
+            } while (pageToken != null && pages < 20)
+            YtResult.Ok(ids)
+        } catch (e: java.io.IOException) {
+            YtResult.Fail("No internet connection")
+        } catch (e: Exception) {
+            YtResult.Fail(e.message ?: "Could not read the playlist")
+        }
+    }
+
+    /** Adds one video to the END of a playlist. */
+    suspend fun addToPlaylist(token: String, playlistId: String, videoId: String): YtResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject()
+                .put(
+                    "snippet",
+                    JSONObject()
+                        .put("playlistId", playlistId)
+                        .put("resourceId", JSONObject().put("kind", "youtube#video").put("videoId", videoId))
+                )
+                .toString().toRequestBody("application/json".toMediaType())
+            val r = call(
+                Request.Builder().url("$BASE/playlistItems?part=snippet")
+                    .addHeader("Authorization", "Bearer $token").post(body).build()
+            )
+            if (r.code in 200..299) YtResult.Ok(Unit) else YtResult.Fail(errorMessage(r))
+        } catch (e: java.io.IOException) {
+            YtResult.Fail("No internet connection")
+        } catch (e: Exception) {
+            YtResult.Fail(e.message ?: "Could not add the video to the playlist")
+        }
+    }
+
+    /** The signed-in channel's own settings (read only): name, description, country, language, keywords. */
+    suspend fun channelInfo(token: String): YtResult<ChannelInfo> = withContext(Dispatchers.IO) {
+        try {
+            val r = call(
+                Request.Builder().url("$BASE/channels?part=snippet,brandingSettings&mine=true")
+                    .addHeader("Authorization", "Bearer $token").build()
+            )
+            if (r.code !in 200..299) return@withContext YtResult.Fail(errorMessage(r))
+            val item = JSONObject(r.body).optJSONArray("items")?.optJSONObject(0)
+                ?: return@withContext YtResult.Fail("Channel settings not found")
+            val sn = item.optJSONObject("snippet")
+            YtResult.Ok(
+                ChannelInfo(
+                    title = sn?.optString("title").orEmpty(),
+                    description = sn?.optString("description").orEmpty(),
+                    country = sn?.optString("country")?.takeIf { it.isNotBlank() },
+                    language = sn?.optString("defaultLanguage")?.takeIf { it.isNotBlank() },
+                    keywords = item.optJSONObject("brandingSettings")?.optJSONObject("channel")?.optString("keywords").orEmpty()
+                )
+            )
+        } catch (e: java.io.IOException) {
+            YtResult.Fail("No internet connection")
+        } catch (e: Exception) {
+            YtResult.Fail(e.message ?: "Could not load the channel settings")
         }
     }
 

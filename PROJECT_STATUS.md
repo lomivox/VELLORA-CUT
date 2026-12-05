@@ -41,6 +41,10 @@
 
 ## آخری بڑی تبدیلیاں (تاریخ کے لحاظ سے، نیچے سے اوپر پڑھیں)
 
+- نئی اسکرین **Captions** (More tools مینو): کسی بھی عوامی YouTube لنک (اپنی یا competitor کی ویڈیو) سے وقت کے ساتھ captions، پہلے 15 سیکنڈ کا "hook"، Copy، اور AI سے "کیوں کامیاب ہے + میرے لیے آئیڈیاز" (`ui/YtiqCaptionsScreen.kt`؛ `YouTubeTranscript` اب `load()` / `videoIdFrom()` بھی دیتا ہے)۔ ڈیوائس پر ٹیسٹ باقی ہے
+- My Videos AI اب ویڈیو کا transcript (جو اصل میں بولا گیا) بھی پڑھتا ہے: نیا `network/YouTubeTranscript.kt` (فون کی اپنی IP سے، غیر سرکاری راستہ؛ ناکام ہو تو خاموشی سے پرانا طریقہ، 3 ناکامیوں پر 5 منٹ کا وقفہ)۔ "Improve with AI" اور bulk titles دونوں میں جڑا۔ **ڈیوائس پر ٹیسٹ باقی ہے**
+- My Videos: Playlists (بنانا/ویڈیوز شامل کرنا)، Hashtags، Channel info، Fix-duplicates (backup کے ساتھ) — پرانا BulkRetitleDialog اس سے بدل گیا؛ `YouTubeVideoManager` میں playlist/channel API شامل؛ `GeminiClient` کا maxOutputTokens 8192 (server-mode برقرار)
+- `YouTubeUploadWorker`: اپ لوڈ کے بعد `ChannelMemory.recordUpload` تاکہ 3/7/28 دن کے views سیکھے جا سکیں (upload-memory-fix)
 - پرانا manual editor (EditorScreen, HomeScreen, TimelineView, AiUhdSheet, NativeEngine, C++/cpp folder) مکمل حذف — autogen-only architecture
 - `EditorControlsReference.kt` میں unclosed-KDoc-comment bug فکس (`timeline/*` نے nested comment کھول دیا تھا، build fail ہو رہا تھا)
 - `TimelineScreen.kt` کو 5-section proportional layout میں rebuild کیا (commit `bd52004`)

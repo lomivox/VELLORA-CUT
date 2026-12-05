@@ -77,7 +77,7 @@ class GeminiClient {
     private fun call(model: String, apiKey: String, parts: JSONArray, withThinking: Boolean): String {
         val config = JSONObject()
             .put("temperature", 0.7)
-            .put("maxOutputTokens", 4096)
+            .put("maxOutputTokens", 8192)
         if (withThinking) {
             // Keep hidden "thinking" from eating the output budget. Gemini 3 uses levels; 2.5 uses a budget.
             config.put(

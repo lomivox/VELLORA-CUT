@@ -74,6 +74,7 @@ enum class YtiqScreen(val label: String, val icon: String) {
     Optimize("Optimize", "📈"),
     Research("Research", "🔍"),
     Videos("My Videos", "🎬"),
+    Captions("Captions", "📝"),
     Thumbnails("Thumbnails", "🖼️"),
     Coach("AI Coach", "💬"),
     Daily("Daily Ideas", "💡"),
@@ -228,7 +229,7 @@ fun YtiqHomeScreen() {
                         }
                         if (toolsOpen) {
                             listOf(
-                                YtiqScreen.Daily, YtiqScreen.Competitors, YtiqScreen.Subscribers, YtiqScreen.Learn,
+                                YtiqScreen.Captions, YtiqScreen.Daily, YtiqScreen.Competitors, YtiqScreen.Subscribers, YtiqScreen.Learn,
                                 YtiqScreen.Create, YtiqScreen.Thumbnails, YtiqScreen.Generate
                             ).forEach { s ->
                                 YtiqDrawerItem(s.icon, s.label, screen == s) { go(s) }
@@ -385,6 +386,7 @@ fun YtiqHomeScreen() {
                             ?: email?.substringAfter(ChannelAuth.KEY_SEPARATOR, "")?.takeIf { it.startsWith("UC") }?.let { "UU" + it.drop(2) },
                         onPlay = { id, title -> playingVideo = YtVideo(id, title, null, "", 0L, 0L, 0L) }
                     )
+                    YtiqScreen.Captions -> YtiqCaptionsScreen()
                     YtiqScreen.Research -> YtiqResearchScreen(
                         competitorsMode = true,
                         onAsk = { ask(it) },

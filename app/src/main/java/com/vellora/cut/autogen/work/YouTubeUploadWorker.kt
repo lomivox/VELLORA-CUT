@@ -21,6 +21,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.vellora.cut.R
 import com.vellora.cut.autogen.data.ShortMetadataStatus
+import com.vellora.cut.autogen.memory.ChannelMemory
 import com.vellora.cut.autogen.network.YouTubeAuthManager
 import com.vellora.cut.autogen.network.YouTubeUploader
 import com.vellora.cut.data.AppDatabase
@@ -151,6 +152,9 @@ class YouTubeUploadWorker(
         if (ok != null) {
             dao.update(latest.copy(status = ShortMetadataStatus.UPLOADED, youtubeVideoUrl = ok.videoUrl, errorMessage = ok.thumbnailNote))
             UploadStaging.cleanup(applicationContext, entityId)
+            // Remember the uploaded video so its views after 3 / 7 / 28 days can be learned from.
+            ChannelMemory.init(applicationContext)
+            ChannelMemory.recordUpload(accountKey, entityId, ok.videoId, title)
             notifyFinished(entityId, "Upload complete ✅", title + (ok.thumbnailNote?.let { "\n$it" } ?: ""))
             return Result.success()
         }

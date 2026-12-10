@@ -82,13 +82,35 @@ private fun fmtDuration(sec: Long): String {
 
 private data class DuplicateGroup(val reasons: List<String>, val videos: List<ManagedVideo>)
 
+/** True when two lengths are close enough for a re-upload (a few seconds, or 10% for long videos). */
+private fun durClose(a: Long, b: Long): Boolean = Math.abs(a - b) <= maxOf(5L, maxOf(a, b) / 10)
+
+/** 0.0..1.0: how much of what is SAID in two videos is the same (by caption text). 0 when too little speech to judge. */
+private fun spokenSimilarity(a: String, b: String): Double {
+    val wa = normText(a).split(' ').filter { it.isNotBlank() }
+    val wb = normText(b).split(' ').filter { it.isNotBlank() }
+    if (wa.size < 8 || wb.size < 8) return 0.0
+    fun grams(w: List<String>, tri: Boolean): Set<String> =
+        if (tri) (0..w.size - 3).map { w[it] + " " + w[it + 1] + " " + w[it + 2] }.toSet() else w.toSet()
+    val tri = wa.size >= 12 && wb.size >= 12
+    val ga = grams(wa, tri)
+    val gb = grams(wb, tri)
+    val inter = ga.count { it in gb }
+    val union = ga.size + gb.size - inter
+    return if (union == 0) 0.0 else inter.toDouble() / union
+}
+
+/** Videos worth listening to: only those with another video of nearly the same length (a copy has the same length). */
+private fun spokenCandidates(videos: List<ManagedVideo>): List<ManagedVideo> =
+    videos.filter { v -> v.durationSec > 0 && videos.any { o -> o !== v && o.durationSec > 0 && durClose(v.durationSec, o.durationSec) } }
+
 /**
  * Finds videos that look like repeats of each other: same title, nearly the same title, the same description,
  * and — when the title also matches — the same length (a strong hint that one video was uploaded twice).
  * YouTube gives no way to compare the pictures/sound of two videos, so the last check is always the person's own:
  * play both and decide.
  */
-private fun findDuplicates(videos: List<ManagedVideo>): List<DuplicateGroup> {
+private fun findDuplicates(videos: List<ManagedVideo>, spoken: Map<String, String> = emptyMap()): List<DuplicateGroup> {
     val n = videos.size
     if (n < 2) return emptyList()
     val titles = videos.map { normText(it.title) }
@@ -115,12 +137,22 @@ private fun findDuplicates(videos: List<ManagedVideo>): List<DuplicateGroup> {
                 val union = tokenSets[i].size + tokenSets[j].size - inter
                 similar = union > 0 && inter.toDouble() / union >= 0.8
             }
-            if (!(sameTitle || sameDesc || similar)) continue
-            val sameLength = videos[i].durationSec > 0 && Math.abs(videos[i].durationSec - videos[j].durationSec) <= 2 && (sameTitle || similar)
+            var spokenPct = 0
+            val sa = spoken[videos[i].id]
+            val sb = spoken[videos[j].id]
+            if (sa != null && sb != null) {
+                val dI = videos[i].durationSec
+                val dJ = videos[j].durationSec
+                if (dI <= 0 || dJ <= 0 || durClose(dI, dJ)) spokenPct = (spokenSimilarity(sa, sb) * 100).toInt()
+            }
+            val spokenSame = spokenPct >= 60
+            if (!(sameTitle || sameDesc || similar || spokenSame)) continue
+            val sameLength = videos[i].durationSec > 0 && Math.abs(videos[i].durationSec - videos[j].durationSec) <= 2 && (sameTitle || similar || spokenSame)
             val reasons = LinkedHashSet<String>()
             if (sameTitle) reasons.add("Title bilkul ek jaisa")
             if (similar) reasons.add("Title milta-julta")
             if (sameDesc) reasons.add("Same description")
+            if (spokenSame) reasons.add("🎙 Awaaz/bol ek jaisa ($spokenPct%)")
             if (sameLength) reasons.add("Same length (possible re-upload)")
             val ri = find(i)
             val rj = find(j)
@@ -157,6 +189,9 @@ fun YtiqVideoManagerScreen(
     var query by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<ManagedVideo?>(null) }
     var showDuplicates by remember { mutableStateOf(false) }
+    var spoken by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var spokenBusy by remember { mutableStateOf(false) }
+    var spokenInfo by remember { mutableStateOf("") }
     var showTags by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -416,7 +451,7 @@ fun YtiqVideoManagerScreen(
     }
 
     val filtered = remember(videos, query) { videos.filter { matches(it, query) } }
-    val groups = remember(videos, showDuplicates) { if (showDuplicates) findDuplicates(videos) else emptyList() }
+    val groups = remember(videos, showDuplicates, spoken) { if (showDuplicates) findDuplicates(videos, spoken) else emptyList() }
     // Which tags and hashtags the channel uses, and how many videos use each.
     val tagStats = remember(videos) {
         val counts = HashMap<String, Pair<String, Int>>()
@@ -547,6 +582,34 @@ fun YtiqVideoManagerScreen(
                         )
                     }
                 } else if (showDuplicates) {
+                    item(key = "spokenCheck") {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ActionButton(if (spokenBusy) "🎙 Sun raha hoon…" else "🎙 Awaaz (bol) se bhi check karo") {
+                                if (!spokenBusy) scope.launch {
+                                    spokenBusy = true
+                                    val cand = spokenCandidates(videos).take(150)
+                                    val map = spoken.toMutableMap()
+                                    var done = 0
+                                    var none = 0
+                                    for (v in cand) {
+                                        if (v.id !in map) {
+                                            val t = YouTubeTranscript.fetch(v.id, 4000)
+                                            if (t == null) none++ else map[v.id] = t
+                                        }
+                                        done++
+                                        spokenInfo = "🎙 $done / ${cand.size} videos ke bol padhe"
+                                        if (done % 15 == 0) spoken = map.toMap()
+                                    }
+                                    spoken = map.toMap()
+                                    spokenInfo = if (cand.isEmpty()) "Koi video aisi nahi jis ki length kisi aur se milti ho."
+                                    else "✅ ${cand.size - none} videos ke bol check hue" +
+                                        (if (none > 0) " • $none ke captions nahi mile (music-only ya YouTube ne roka)" else "")
+                                    spokenBusy = false
+                                }
+                            }
+                            if (spokenInfo.isNotBlank()) Text(text = spokenInfo, color = YtMuted, fontSize = 12.sp)
+                        }
+                    }
                     if (groups.isNotEmpty() || backupCount > 0) {
                         item(key = "fixAll") {
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

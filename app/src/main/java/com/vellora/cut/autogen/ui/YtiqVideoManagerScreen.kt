@@ -1092,6 +1092,8 @@ private fun ManagedVideoRow(v: ManagedVideo, badge: String?, selected: Boolean? 
                 color = YtMuted, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)
             )
             Text(text = "ID: ${v.id}", color = YtMuted, fontSize = 11.sp)
+            val seo = remember(v.id, v.title, v.description, v.tags) { YtiqSeo.analyze(v.title, v.description, v.tags).score }
+            Text(text = "SEO $seo/100", color = YtiqSeo.color(seo), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             if (badge != null) Text(text = badge, color = YtText, fontSize = 11.sp)
         }
     }
@@ -1251,6 +1253,8 @@ private fun EditVideoDialog(
                 color = YtAccent, fontSize = 13.sp,
                 modifier = Modifier.clickable(enabled = !busy) { hashtagsText = deriveHashtags(parsedTags()).joinToString(" ") }.padding(vertical = 4.dp)
             )
+            YtiqSeoCard(YtiqSeo.analyze(title, description, tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }))
+            YtiqLanguagesSection(video, tokenProvider)
             message?.let { Text(text = it, color = YtText, fontSize = 13.sp) }
 
             ActionButton(if (busy) "Ruko…" else "💾 Save (to YouTube)", enabled = !busy, primary = true) { save() }

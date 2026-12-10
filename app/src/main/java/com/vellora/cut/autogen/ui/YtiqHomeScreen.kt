@@ -76,6 +76,7 @@ enum class YtiqScreen(val label: String, val icon: String) {
     Videos("My Videos", "🎬"),
     Captions("Captions", "📝"),
     Studio("Studio numbers", "📊"),
+    Growth("Growth", "📈"),
     Thumbnails("Thumbnails", "🖼️"),
     Coach("AI Coach", "💬"),
     Daily("Daily Ideas", "💡"),
@@ -208,6 +209,7 @@ fun YtiqHomeScreen() {
                         Spacer(modifier = Modifier.height(12.dp))
                         YtiqDrawerItem("🏠", "Home", screen == YtiqScreen.Home) { go(YtiqScreen.Home) }
                         YtiqDrawerItem("📈", "Optimize", screen == YtiqScreen.Optimize) { go(YtiqScreen.Optimize) }
+                        YtiqDrawerItem("📈", "Growth", screen == YtiqScreen.Growth) { go(YtiqScreen.Growth) }
                         YtiqDrawerItem("💬", "AI Coach", screen == YtiqScreen.Coach) { go(YtiqScreen.Coach) }
                         YtiqDrawerItem("🧠", "Memory", screen == YtiqScreen.Memory) { go(YtiqScreen.Memory) }
                         YtiqDrawerItem("✏️", "New Chat", false) {
@@ -422,6 +424,7 @@ fun YtiqHomeScreen() {
                     YtiqScreen.Create -> Box(modifier = Modifier.fillMaxSize()) {
                         ShortsMetadataScreen(onBack = { screen = YtiqScreen.Home })
                     }
+                    YtiqScreen.Growth -> YtiqGrowthScreen()
                     YtiqScreen.Memory -> YtiqMemoryScreen()
                     YtiqScreen.Settings -> Box(modifier = Modifier.fillMaxSize()) {
                         SettingsScreen(onBack = { screen = YtiqScreen.Home })

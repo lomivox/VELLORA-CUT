@@ -9,6 +9,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.vellora.cut.autogen.memory.ChannelMemory
+import com.vellora.cut.autogen.network.YouTubeAccounts
 import com.vellora.cut.autogen.network.YouTubeAuthManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -30,6 +31,7 @@ class OutcomeWorker(context: Context, params: WorkerParameters) : CoroutineWorke
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         ChannelMemory.init(applicationContext)
+        snapshotChannels()
         for (key in ChannelMemory.channelsWithUploads()) {
             val due = ChannelMemory.dueUploads(key)
             if (due.isEmpty()) continue
@@ -64,6 +66,30 @@ class OutcomeWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             }
         }
         Result.success()
+    }
+
+    /** Saves today's subscribers / views / videos of every connected channel (1 quota unit each). */
+    private suspend fun snapshotChannels() {
+        for (account in YouTubeAccounts.list(applicationContext)) {
+            try {
+                val token = YouTubeAuthManager.getFreshAccessToken(applicationContext, account.email)
+                if (token !is YouTubeAuthManager.TokenResult.Success) continue
+                val request = Request.Builder()
+                    .url("https://www.googleapis.com/youtube/v3/channels?part=statistics&mine=true")
+                    .addHeader("Authorization", "Bearer ${token.accessToken}")
+                    .build()
+                val body = client.newCall(request).execute().use { r -> if (r.isSuccessful) r.body?.string() else null } ?: continue
+                val stats = JSONObject(body).optJSONArray("items")?.optJSONObject(0)?.optJSONObject("statistics") ?: continue
+                val subs = if (stats.optBoolean("hiddenSubscriberCount")) -1L else stats.optString("subscriberCount").toLongOrNull() ?: 0L
+                ChannelMemory.recordGrowth(
+                    account.email, subs,
+                    stats.optString("viewCount").toLongOrNull() ?: 0L,
+                    stats.optString("videoCount").toLongOrNull() ?: 0L
+                )
+            } catch (e: Exception) {
+                // try again tomorrow
+            }
+        }
     }
 
     companion object {

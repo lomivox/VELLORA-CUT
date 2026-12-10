@@ -223,6 +223,45 @@ object ChannelMemory {
         }
     }
 
+    // ------------------------------------------------------------------ growth history (one snapshot per day)
+
+    data class GrowthPoint(val date: String, val subs: Long, val views: Long, val videos: Long)
+
+    private fun dateString(offsetDays: Int = 0): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date(System.currentTimeMillis() - offsetDays * DAY_MS))
+
+    /** [subs] is -1 when the channel hides its subscriber count. Today's snapshot is replaced, not added twice. */
+    fun recordGrowth(channelKey: String?, subs: Long, views: Long, videos: Long) {
+        val today = dateString()
+        mutate(channelKey) { root ->
+            val a = list(root, "growth")
+            var replaced = false
+            for (i in 0 until a.length()) {
+                val o = a.optJSONObject(i) ?: continue
+                if (o.optString("d") == today) {
+                    o.put("s", subs).put("v", views).put("n", videos)
+                    replaced = true
+                }
+            }
+            if (!replaced) a.put(JSONObject().put("d", today).put("s", subs).put("v", views).put("n", videos))
+            cap(a, 400)
+        }
+    }
+
+    /** Snapshots of the last [days] days, oldest first. */
+    fun growth(days: Int): List<GrowthPoint> {
+        val root = read(currentKey()) ?: return emptyList()
+        val a = root.optJSONArray("growth") ?: return emptyList()
+        val cutoff = dateString(days)
+        val out = ArrayList<GrowthPoint>()
+        for (i in 0 until a.length()) {
+            val o = a.optJSONObject(i) ?: continue
+            val d = o.optString("d")
+            if (d >= cutoff) out.add(GrowthPoint(d, o.optLong("s"), o.optLong("v"), o.optLong("n")))
+        }
+        return out.sortedBy { it.date }
+    }
+
     // ------------------------------------------------------------------ 4. the playbook
 
     private data class Vid(val title: String, val perDay: Double, val age: Double)
@@ -307,6 +346,14 @@ object ChannelMemory {
             }
         }
         langs.maxByOrNull { it.value }?.let { if (it.value >= 3) lines.add("Most used output language: ${it.key}") }
+
+        // Growth of the last 30 days
+        val g = growth(30)
+        if (g.size >= 2 && g.first().date != g.last().date) {
+            fun signed(n: Long) = if (n >= 0) "+$n" else "$n"
+            val subsPart = if (g.first().subs >= 0 && g.last().subs >= 0) "${signed(g.last().subs - g.first().subs)} subscribers, " else ""
+            lines.add("Channel growth since ${g.first().date}: $subsPart${signed(g.last().views - g.first().views)} views.")
+        }
 
         return lines.joinToString("\n").take(1800)
     }

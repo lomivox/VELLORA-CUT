@@ -54,6 +54,8 @@ class YtiqDashboard {
             }
             if (current != email) return
             channel = ch
+            ChannelMemory.init(context)
+            ChannelMemory.recordGrowth(email, if (ch.subsHidden) -1L else ch.subscribers, ch.views, ch.videoCount)
             val uploads = ch.uploadsPlaylistId
             if (uploads != null) {
                 when (val v = YouTubeChannelApi.recentVideos(token, uploads)) {

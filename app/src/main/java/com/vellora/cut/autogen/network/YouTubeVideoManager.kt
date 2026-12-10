@@ -332,4 +332,66 @@ object YouTubeVideoManager {
             YtResult.Fail(e.message ?: "Could not delete the video")
         }
     }
+
+    /** A title and description in one other language. */
+    data class VideoLocalization(val title: String, val description: String)
+
+    /** The translations already saved on a video, by language code ("en", "ur", ...). */
+    suspend fun getLocalizations(token: String, videoId: String): YtResult<Map<String, VideoLocalization>> = withContext(Dispatchers.IO) {
+        try {
+            val r = call(
+                Request.Builder().url("$BASE/videos?part=localizations&id=$videoId")
+                    .addHeader("Authorization", "Bearer $token").build()
+            )
+            if (r.code !in 200..299) return@withContext YtResult.Fail(errorMessage(r))
+            val locs = JSONObject(r.body).optJSONArray("items")?.optJSONObject(0)?.optJSONObject("localizations")
+            val out = LinkedHashMap<String, VideoLocalization>()
+            if (locs != null) {
+                val keys = locs.keys()
+                while (keys.hasNext()) {
+                    val lang = keys.next()
+                    val o = locs.optJSONObject(lang) ?: continue
+                    out[lang] = VideoLocalization(o.optString("title"), o.optString("description"))
+                }
+            }
+            YtResult.Ok(out)
+        } catch (e: java.io.IOException) {
+            YtResult.Fail("No internet connection")
+        } catch (e: Exception) {
+            YtResult.Fail(e.message ?: "Could not load the languages")
+        }
+    }
+
+    /**
+     * Saves ALL translations of a video (YouTube replaces the whole set, so pass the old ones too) and sets its original
+     * language. The title/description/tags are sent back unchanged.
+     */
+    suspend fun saveLocalizations(
+        token: String,
+        video: ManagedVideo,
+        originalLanguage: String,
+        localizations: Map<String, VideoLocalization>
+    ): YtResult<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val snippet = JSONObject()
+                .put("title", video.title)
+                .put("description", video.description)
+                .put("tags", JSONArray(video.tags))
+                .put("categoryId", video.categoryId)
+                .put("defaultLanguage", originalLanguage)
+            val locs = JSONObject()
+            for ((lang, l) in localizations) locs.put(lang, JSONObject().put("title", l.title).put("description", l.description))
+            val body = JSONObject().put("id", video.id).put("snippet", snippet).put("localizations", locs).toString()
+                .toRequestBody("application/json".toMediaType())
+            val r = call(
+                Request.Builder().url("$BASE/videos?part=snippet,localizations")
+                    .addHeader("Authorization", "Bearer $token").put(body).build()
+            )
+            if (r.code in 200..299) YtResult.Ok(Unit) else YtResult.Fail(errorMessage(r))
+        } catch (e: java.io.IOException) {
+            YtResult.Fail("No internet connection")
+        } catch (e: Exception) {
+            YtResult.Fail(e.message ?: "Could not save the languages")
+        }
+    }
 }

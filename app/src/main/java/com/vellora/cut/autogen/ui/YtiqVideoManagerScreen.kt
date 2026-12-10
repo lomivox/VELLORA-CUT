@@ -89,7 +89,7 @@ private fun durClose(a: Long, b: Long): Boolean = Math.abs(a - b) <= maxOf(5L, m
 private fun spokenSimilarity(a: String, b: String): Double {
     val wa = normText(a).split(' ').filter { it.isNotBlank() }
     val wb = normText(b).split(' ').filter { it.isNotBlank() }
-    if (wa.size < 8 || wb.size < 8) return 0.0
+    if (wa.size < 6 || wb.size < 6) return 0.0 // too little speech to judge (Shorts are short, so 6 words is enough)
     fun grams(w: List<String>, tri: Boolean): Set<String> =
         if (tri) (0..w.size - 3).map { w[it] + " " + w[it + 1] + " " + w[it + 2] }.toSet() else w.toSet()
     val tri = wa.size >= 12 && wb.size >= 12
@@ -97,7 +97,9 @@ private fun spokenSimilarity(a: String, b: String): Double {
     val gb = grams(wb, tri)
     val inter = ga.count { it in gb }
     val union = ga.size + gb.size - inter
-    return if (union == 0) 0.0 else inter.toDouble() / union
+    val j = if (union == 0) 0.0 else inter.toDouble() / union
+    // Short speech is compared word by word, which matches easier, so it must match more to count (75% here = 60% there).
+    return if (tri) j else j * 0.8
 }
 
 /** Videos worth listening to: only those with another video of nearly the same length (a copy has the same length). */
@@ -192,6 +194,7 @@ fun YtiqVideoManagerScreen(
     var spoken by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var spokenBusy by remember { mutableStateOf(false) }
     var spokenInfo by remember { mutableStateOf("") }
+    var spokenTried by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showTags by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -587,8 +590,10 @@ fun YtiqVideoManagerScreen(
                             ActionButton(if (spokenBusy) "🎙 Sun raha hoon…" else "🎙 Awaaz (bol) se bhi check karo") {
                                 if (!spokenBusy) scope.launch {
                                     spokenBusy = true
-                                    val cand = spokenCandidates(videos).take(150)
+                                    val all = spokenCandidates(videos)
+                                    val cand = all.filter { it.id !in spokenTried }.take(150)
                                     val map = spoken.toMutableMap()
+                                    val tried = spokenTried.toMutableSet()
                                     var done = 0
                                     var none = 0
                                     for (v in cand) {
@@ -596,14 +601,19 @@ fun YtiqVideoManagerScreen(
                                             val t = YouTubeTranscript.fetch(v.id, 4000)
                                             if (t == null) none++ else map[v.id] = t
                                         }
+                                        tried.add(v.id)
                                         done++
                                         spokenInfo = "🎙 $done / ${cand.size} videos ke bol padhe"
                                         if (done % 15 == 0) spoken = map.toMap()
                                     }
                                     spoken = map.toMap()
-                                    spokenInfo = if (cand.isEmpty()) "Koi video aisi nahi jis ki length kisi aur se milti ho."
+                                    spokenTried = tried.toSet()
+                                    val left = all.count { it.id !in tried }
+                                    spokenInfo = if (all.isEmpty()) "Koi video aisi nahi jis ki length kisi aur se milti ho."
+                                    else if (cand.isEmpty()) "✅ Sab ${all.size} videos pehle hi check ho chuki hain."
                                     else "✅ ${cand.size - none} videos ke bol check hue" +
-                                        (if (none > 0) " • $none ke captions nahi mile (music-only ya YouTube ne roka)" else "")
+                                        (if (none > 0) " • $none ke captions nahi mile (music-only ya YouTube ne roka)" else "") +
+                                        (if (left > 0) "\n⏭ $left videos baqi — button dobara dabayen." else "")
                                     spokenBusy = false
                                 }
                             }

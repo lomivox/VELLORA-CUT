@@ -1253,7 +1253,7 @@ private fun EditVideoDialog(
                 color = YtAccent, fontSize = 13.sp,
                 modifier = Modifier.clickable(enabled = !busy) { hashtagsText = deriveHashtags(parsedTags()).joinToString(" ") }.padding(vertical = 4.dp)
             )
-            YtiqSeoCard(YtiqSeo.analyze(title, description, tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }))
+            YtiqSeoCard(YtiqSeo.analyze(title, composeDescription(description, parsedHashtags()), tagsText.split(",").map { it.trim() }.filter { it.isNotEmpty() }))
             YtiqLanguagesSection(video, tokenProvider)
             message?.let { Text(text = it, color = YtText, fontSize = 13.sp) }
 
